@@ -118,6 +118,15 @@ class FakeLegacy:
         self.sent.append(text)
         return self.send_result
 
+    def safe_send_outcome(self, config, sender, text, buttons=None):
+        self.safe_send(config, sender, text, buttons)
+        if self.send_result:
+            return {
+                "outcome": "accepted",
+                "provider_message_id": "wamid.fake-provider-acceptance",
+            }
+        return {"outcome": "outcome_unknown"}
+
     def log(self, message):
         self.logs.append(message)
 
