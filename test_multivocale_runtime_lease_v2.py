@@ -193,6 +193,22 @@ class RuntimeLeaseHeartbeatTests(unittest.TestCase):
         # Unit tests cannot establish whether Meta accepted a real HTTP request;
         # the conservative guard blocks blind retries and requires reconciliation.
 
+    def test_legacy_boolean_true_is_not_provider_acceptance(self):
+        runtime, legacy, store, events = self._runtime(send_result=True)
+        # Simulate an older integration that exposes only safe_send() -> bool.
+        legacy.safe_send_outcome = None
+
+        with patch.object(runtime_module.threading, "Event", FakeLeaseEvent), patch.object(
+            runtime_module.threading, "Thread", FakeThread
+        ):
+            runtime._process_batch({}, "batch-1", quiet_seconds=0)
+
+        self.assertIn(("finish", "delivery_unknown"), events)
+        self.assertNotIn(("delivery_sent", None), events)
+        self.assertEqual(store.batch["status"], "delivery_unknown")
+        self.assertTrue(any("reinvio automatico bloccato" in message for message in legacy.logs))
+        self.assertFalse(any("Premi Riprova" in text for text in legacy.sent))
+
     def test_failed_or_ambiguous_send_is_not_offered_for_blind_retry(self):
         runtime, legacy, store, events = self._runtime(send_result=False)
 
