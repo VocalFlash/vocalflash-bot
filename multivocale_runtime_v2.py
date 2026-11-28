@@ -784,14 +784,12 @@ class PersistentMultivocaleRuntime:
                     else "outcome_unknown"
                 )
             else:
-                # Compatibility for older test doubles/integrations. A false
-                # boolean is ambiguous because it carries no provider evidence.
+                # Legacy boolean sends do not carry a provider message ID.
+                # Even True cannot prove Meta acceptance; fail closed and never
+                # mark the batch sent from this compatibility path.
+                self.legacy.safe_send(config, sender, answer)
                 send_result = None
-                outcome = (
-                    "accepted"
-                    if self.legacy.safe_send(config, sender, answer)
-                    else "outcome_unknown"
-                )
+                outcome = "outcome_unknown"
 
             if outcome == "definitive_rejection":
                 store.mark_delivery_rejected(batch_id, lease_token)
