@@ -3,6 +3,9 @@ import unittest
 from outbound_delivery_ledger_v1 import logical_intent_key, transition
 
 
+WAMID = "wamid.contract-test"
+
+
 class OutboundLedgerContractTests(unittest.TestCase):
     def test_logical_key_is_stable_and_scoped_by_revision(self):
         key = logical_intent_key("tenant-1", "whatsapp", "wamid.in", "assistant_reply", "1")
@@ -17,8 +20,9 @@ class OutboundLedgerContractTests(unittest.TestCase):
         self.assertEqual(transition("queued", "claim")["state"], "sending")
         with self.assertRaises(ValueError):
             transition("sending", "provider_accepted", provider_message_id="missing")
-        accepted = transition("sending", "provider_accepted", provider_message_id="wamid.contract-test")
+        accepted = transition("sending", "provider_accepted", provider_message_id=WAMID)
         self.assertEqual(accepted["state"], "accepted_by_provider")
+        self.assertEqual(accepted["provider_message_id"], WAMID)
 
     def test_ambiguous_result_cannot_be_retried_blindly(self):
         unknown = transition("sending", "ambiguous_result")
@@ -37,12 +41,22 @@ class OutboundLedgerContractTests(unittest.TestCase):
         self.assertEqual(result["state"], "queued")
         self.assertEqual(result["resolution"], "operator_confirmed_not_accepted")
 
-    def test_callbacks_are_monotonic_and_idempotent_contract_rejects_regression(self):
-        delivered = transition("accepted_by_provider", "callback_delivered")
-        self.assertEqual(delivered["state"], "delivered")
-        self.assertEqual(transition("delivered", "callback_read")["state"], "read")
+    def test_callbacks_require_wamid_and_progress_monotonically(self):
         with self.assertRaises(ValueError):
-            transition("delivered", "callback_delivered")
+            transition("accepted_by_provider", "callback_delivered")
+        delivered = transition("accepted_by_provider", "callback_delivered", provider_message_id=WAMID)
+        self.assertEqual(delivered["state"], "delivered")
+        read = transition("delivered", "callback_read", provider_message_id=WAMID)
+        self.assertEqual(read["state"], "read")
+        # A late lower-status callback cannot regress a read receipt.
+        late_delivered = transition("read", "callback_delivered", provider_message_id=WAMID)
+        self.assertEqual(late_delivered["state"], "read")
+        self.assertTrue(late_delivered["callback_noop"])
+
+    def test_duplicate_callback_is_idempotent(self):
+        duplicate = transition("delivered", "callback_delivered", provider_message_id=WAMID)
+        self.assertEqual(duplicate["state"], "delivered")
+        self.assertTrue(duplicate["callback_noop"])
 
     def test_definitive_rejection_allows_only_explicit_retry(self):
         failed = transition("sending", "definitive_rejection")
