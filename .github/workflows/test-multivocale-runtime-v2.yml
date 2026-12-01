@@ -16,6 +16,7 @@ on:
       - multivocale-processing-memory-fail-closed-v1
       - multivocale-preflight-audio-reservation-v2
       - multivocale-audio-memory-peak-and-errors-v1
+      - multivocale-meta-outcomes-after-fail-closed-v1
   workflow_dispatch:
 
 concurrency:
@@ -51,3 +52,11 @@ jobs:
 
       - name: Run deterministic tests
         run: python -m unittest -v test_customer_text_bridge.py test_webhook_signature.py test_audio_download_streaming.py test_multivocale_state_v2.py test_multivocale_storage_v1.py test_multivocale_runtime_v2.py test_multivocale_runtime_v2_timing.py test_multivocale_runtime_lease_v2.py test_whatsapp_response_v2.py test_multivocale_real_redis.py test_meta_delivery_outcome_v1.py
+
+      - name: Run outbound ledger contract tests when present
+        run: |
+          if [ -f test_outbound_delivery_ledger_v1.py ]; then
+            python -m unittest -v test_outbound_delivery_ledger_v1.py
+          else
+            echo "Outbound ledger contract test not in this branch; skipped."
+          fi
