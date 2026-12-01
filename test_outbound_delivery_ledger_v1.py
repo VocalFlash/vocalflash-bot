@@ -26,7 +26,7 @@ class OutboundLedgerContractTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             transition("outcome_unknown", "explicit_retry")
         with self.assertRaises(ValueError):
-            transition("outcome_unknown", "operator_confirmed_not_accepted", operator_evidence="no evidence")
+            transition("outcome_unknown", "operator_confirmed_not_accepted", operator_evidence="none")
 
     def test_unknown_requires_auditable_operator_resolution(self):
         result = transition(
