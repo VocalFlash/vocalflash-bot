@@ -21,7 +21,9 @@ STATES = frozenset({
     "failed_permanent",
 })
 
-# Events deliberately avoid an implicit retry from ambiguous states.
+# Events deliberately avoid an implicit retry from ambiguous states. Callback
+# events are monotonic and idempotent; the store must still verify that the
+# callback wamid matches the ledger row and the authenticated business/phone.
 _ALLOWED = {
     "queued": {"claim": "sending", "permanent_failure": "failed_permanent"},
     "sending": {
@@ -31,10 +33,20 @@ _ALLOWED = {
         "permanent_failure": "failed_permanent",
     },
     "accepted_by_provider": {
+        "callback_accepted": "accepted_by_provider",
         "callback_delivered": "delivered",
         "callback_read": "read",
     },
-    "delivered": {"callback_read": "read"},
+    "delivered": {
+        "callback_accepted": "delivered",
+        "callback_delivered": "delivered",
+        "callback_read": "read",
+    },
+    "read": {
+        "callback_accepted": "read",
+        "callback_delivered": "read",
+        "callback_read": "read",
+    },
     "failed_definitive": {"explicit_retry": "queued"},
     "outcome_unknown": {
         "callback_accepted": "accepted_by_provider",
@@ -42,7 +54,6 @@ _ALLOWED = {
         "callback_read": "read",
         "operator_confirmed_not_accepted": "queued",
     },
-    "read": {},
     "failed_permanent": {},
 }
 
@@ -62,6 +73,10 @@ def logical_intent_key(
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
 
+def _valid_wamid(value: str | None) -> bool:
+    return isinstance(value, str) and value.startswith("wamid.") and len(value) > 6
+
+
 def transition(
     current_state: str,
     event: str,
@@ -71,9 +86,11 @@ def transition(
 ) -> dict[str, Any]:
     """Validate one proposed state transition and return its safe result.
 
-    Provider acceptance requires a syntactically valid Meta wamid. Re-opening an
-    unknown attempt requires explicit operator evidence; lease expiry alone is
-    never sufficient.
+    Provider acceptance and every Meta status callback require a syntactically
+    valid wamid. The durable store must compare callback wamid and business/
+    phone binding with the persisted attempt before applying this transition.
+    Re-opening an unknown attempt requires explicit operator evidence; lease
+    expiry alone is never sufficient.
     """
     if current_state not in STATES:
         raise ValueError("unknown current delivery state")
@@ -81,10 +98,15 @@ def transition(
     if next_state is None:
         raise ValueError(f"transition not allowed: {current_state} + {event}")
 
-    result: dict[str, Any] = {"state": next_state}
-    if event in {"provider_accepted", "callback_accepted"}:
-        if not isinstance(provider_message_id, str) or not provider_message_id.startswith("wamid.") or len(provider_message_id) <= 6:
-            raise ValueError("provider acceptance requires a valid wamid")
+    if event in {"provider_accepted", "callback_accepted", "callback_delivered", "callback_read"}:
+        if not _valid_wamid(provider_message_id):
+            raise ValueError("provider acceptance/callback requires a valid wamid")
+
+    result: dict[str, Any] = {
+        "state": next_state,
+        "callback_noop": event.startswith("callback_") and next_state == current_state,
+    }
+    if event in {"provider_accepted", "callback_accepted", "callback_delivered", "callback_read"}:
         result["provider_message_id"] = provider_message_id
     if event == "operator_confirmed_not_accepted":
         if not isinstance(operator_evidence, str) or len(operator_evidence.strip()) < 8:
