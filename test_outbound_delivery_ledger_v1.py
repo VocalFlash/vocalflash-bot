@@ -15,11 +15,15 @@ class OutboundLedgerContractTests(unittest.TestCase):
     def test_identity_rejects_empty_fields(self):
         with self.assertRaises(ValueError):
             logical_intent_key("tenant", "whatsapp", "", "summary", "1")
+        with self.assertRaises(ValueError):
+            logical_intent_key("tenant", "whatsapp", "source", "summary", " ")
 
     def test_claim_and_provider_acceptance_requires_wamid(self):
         self.assertEqual(transition("queued", "claim")["state"], "sending")
-        with self.assertRaises(ValueError):
-            transition("sending", "provider_accepted", provider_message_id="missing")
+        for invalid_id in (None, "", "missing", "wamid."):
+            with self.subTest(provider_message_id=invalid_id):
+                with self.assertRaises(ValueError):
+                    transition("sending", "provider_accepted", provider_message_id=invalid_id)
         accepted = transition("sending", "provider_accepted", provider_message_id=WAMID)
         self.assertEqual(accepted["state"], "accepted_by_provider")
         self.assertEqual(accepted["provider_message_id"], WAMID)
@@ -40,6 +44,12 @@ class OutboundLedgerContractTests(unittest.TestCase):
         )
         self.assertEqual(result["state"], "queued")
         self.assertEqual(result["resolution"], "operator_confirmed_not_accepted")
+        with self.assertRaises(ValueError):
+            transition(
+                "accepted_by_provider",
+                "operator_confirmed_not_accepted",
+                operator_evidence="valid evidence but wrong state",
+            )
 
     def test_callbacks_require_wamid_and_progress_monotonically(self):
         with self.assertRaises(ValueError):
@@ -48,10 +58,14 @@ class OutboundLedgerContractTests(unittest.TestCase):
         self.assertEqual(delivered["state"], "delivered")
         read = transition("delivered", "callback_read", provider_message_id=WAMID)
         self.assertEqual(read["state"], "read")
-        # A late lower-status callback cannot regress a read receipt.
         late_delivered = transition("read", "callback_delivered", provider_message_id=WAMID)
         self.assertEqual(late_delivered["state"], "read")
         self.assertTrue(late_delivered["callback_noop"])
+
+    def test_callback_can_reconcile_unknown_without_retry(self):
+        reconciled = transition("outcome_unknown", "callback_delivered", provider_message_id=WAMID)
+        self.assertEqual(reconciled["state"], "delivered")
+        self.assertEqual(reconciled["provider_message_id"], WAMID)
 
     def test_duplicate_callback_is_idempotent(self):
         duplicate = transition("delivered", "callback_delivered", provider_message_id=WAMID)
@@ -62,6 +76,14 @@ class OutboundLedgerContractTests(unittest.TestCase):
         failed = transition("sending", "definitive_rejection")
         self.assertEqual(failed["state"], "failed_definitive")
         self.assertEqual(transition("failed_definitive", "explicit_retry")["state"], "queued")
+
+    def test_permanent_failure_is_terminal_and_unknown_state_is_rejected(self):
+        failed = transition("queued", "permanent_failure")
+        self.assertEqual(failed["state"], "failed_permanent")
+        with self.assertRaises(ValueError):
+            transition("failed_permanent", "explicit_retry")
+        with self.assertRaises(ValueError):
+            transition("not_a_state", "claim")
 
 
 if __name__ == "__main__":
